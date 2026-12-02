@@ -1,0 +1,5 @@
+.env
+theses/
+dspace_import.csv
+review_report.csv
+__pycache__/
