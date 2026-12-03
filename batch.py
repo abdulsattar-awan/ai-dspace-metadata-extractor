@@ -2,10 +2,11 @@ import os, json, csv, time
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types, errors
+import httpx
 
 load_dotenv()
 client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
-MODELS = ["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+MODELS = ["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"]
 COLLECTION = "10673/1894"   # demo.dspace.org > FMH Theses Test > AI Extracted Theses
 PDF_FOLDER = "theses"
 
@@ -20,9 +21,10 @@ Rules:
 - In "notes", mention any problem you noticed (e.g. cover page title or date differs from the real one).
 - dc.type MUST be exactly one of: Article, Book, Book chapter, Thesis, Technical Report, Working Paper, Preprint, Presentation, Dataset, Other. If nothing fits (e.g. a book review), choose the closest one and explain in "notes".
 - dc.subject: ONLY copy keywords that are explicitly listed in the document (e.g. a "Keywords" line). Do NOT create subjects from the title. If there are none, use [].
-- dc.title: write in normal title case (e.g. "Data Science and Its Relationship to Big Data"), never ALL CAPS, even if the PDF prints it in capitals.
+- dc.title: use sentence case as in library cataloguing (RDA): capitalize only the first word, proper nouns (e.g. Pakistan) and acronyms (e.g. LIS, ICT). Example: "Digital reference services in university libraries of Pakistan". Never ALL CAPS. Keep special forms like hashtags exactly as written.
 - For a review of another work, dc.contributor.author = the REVIEWER, never the authors of the reviewed book.
 - dc.description.abstract: copy ONLY an abstract that is written in the document. Never write your own summary. If there is none, use "".
+- The abstract often continues on the next page. Read until the abstract really ends (usually just before "Keywords", "Dedication", "Acknowledgements" or "Table of Contents") and include ALL of it. If it still looks cut off, say so in "notes".
 - dc.language.iso: always fill it, using a 2-letter code (e.g. "en", "ur").
 
 Return ONLY this JSON:
@@ -43,19 +45,42 @@ FIELDS = ["dc.title", "dc.contributor.author", "dc.contributor.advisor",
           "dc.date.issued", "dc.publisher", "dc.type", "dc.language.iso",
           "dc.subject", "dc.description.abstract"]
 
+NO_ABSTRACT = '\n\nIMPORTANT: For this document set "dc.description.abstract" to "" (empty). Do not copy long passages.'
+
 
 def extract_metadata(pdf_path):
-    with open(pdf_path, "rb") as f:
-        pdf_bytes = f.read()
+    size_mb = os.path.getsize(pdf_path) / (1024 * 1024)
+    if size_mb > 15:
+        print(f"   Bari file ({size_mb:.0f} MB), File API se upload ho rahi hai...")
+        pdf_part = client.files.upload(file=pdf_path)
+        while pdf_part.state.name == "PROCESSING":
+            time.sleep(5)
+            pdf_part = client.files.get(name=pdf_part.name)
+    else:
+        with open(pdf_path, "rb") as f:
+            pdf_part = types.Part.from_bytes(data=f.read(), mime_type="application/pdf")
+
+    prompt = PROMPT
     for model in MODELS:
         for attempt in range(1, 4):
             try:
                 response = client.models.generate_content(
                     model=model,
-                    contents=[types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"), PROMPT],
+                    contents=[pdf_part, prompt],
                     config=types.GenerateContentConfig(response_mime_type="application/json"),
                 )
-                return json.loads(response.text)
+                if not response.text:
+                    reason = response.candidates[0].finish_reason if response.candidates else "no candidates"
+                    if "RECITATION" in str(reason) and prompt == PROMPT:
+                        print("   RECITATION: abstract ke baghair dobara koshish...")
+                        prompt = PROMPT + NO_ABSTRACT
+                        continue
+                    print(f"   {model} ne khali jawab diya ({reason}), agla model...")
+                    break
+                data = json.loads(response.text)
+                if prompt != PROMPT:
+                    data["notes"] = (data.get("notes", "") + " Abstract not extracted (AI recitation block), please add it manually.").strip()
+                return data
             except errors.APIError as e:
                 if e.code in (429, 503):
                     wait = attempt * 10
@@ -64,7 +89,10 @@ def extract_metadata(pdf_path):
                 else:
                     print(f"   {model} error ({e.code}), agla model...")
                     break
-                    
+            except httpx.TransportError as e:
+                wait = attempt * 10
+                print(f"   Internet ka masla ({e}), {wait} second baad dobara...")
+                time.sleep(wait)
         print(f"   {model} nahi chala, agla model try kar raha hoon...")
     raise RuntimeError("Saare models busy hain")
 
@@ -91,6 +119,7 @@ for i, name in enumerate(pdfs, 1):
     except Exception as e:
         report_rows.append({"file": name, "status": "ERROR", "title": "", "notes": str(e)[:200]})
         print("   ERROR:", e)
+    time.sleep(10)   # har PDF ke baad 10 second ka waqfa (429 se bachne ke liye)
 
 with open("dspace_import.csv", "w", newline="", encoding="utf-8") as f:
     writer = csv.DictWriter(f, fieldnames=["id", "collection"] + FIELDS)

@@ -3,3 +3,6 @@ theses/
 dspace_import.csv
 review_report.csv
 __pycache__/
+old tests/
+*.pdf
+dspace_import_FINAL.csv

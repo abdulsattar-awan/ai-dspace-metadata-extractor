@@ -24,14 +24,19 @@ Built by a librarian to cut the time spent on manual cataloguing of repository i
 
 ## Reliability
 
-- Retries on busy (503) and rate-limit (429) errors
+- Retries on busy (503), rate-limit (429) and internet connection errors
 - Model fallback: if one Gemini model is busy, the next one in the list is tried
+- Large PDFs (over 15 MB) are sent through the Gemini File API
+- If Gemini blocks the abstract (RECITATION), the script retries without the abstract and flags it in the report for the librarian
+- Pause between PDFs to stay within the free API quota
 - One failed PDF does not stop the batch
-
 ## Tested
 
-Tested on sample PDFs and imported successfully into a test collection on demo.dspace.org (DSpace 10). The AI notes correctly flagged cover pages with wrong dates and wrong authors.
-
+- 5 real PhD/doctoral theses from university repositories (Loughborough, QUT, Tennessee, Marshall), including a 26 MB PDF
+- All imported successfully into a test collection on demo.dspace.org (DSpace 10)
+- The AI notes correctly flagged repository cover pages with wrong dates (e.g. 1975 instead of 2025, upload year 2019 instead of submission year 2014)
+- Advisors, titles in RDA sentence case and author keywords were extracted correctly
+- Found during testing: abstracts were cut where they continued on the next page. Fixed with a prompt rule and re-tested on the longest abstract (628 words)
 ## Setup
 
 ```
