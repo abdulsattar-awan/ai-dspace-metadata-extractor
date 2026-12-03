@@ -51,19 +51,30 @@ GEMINI_API_KEY=your_key_here
 In `batch.py`, set `COLLECTION` to your DSpace collection handle, put PDFs in `theses/`, then run:
 ```
 python batch.py
+
 ```
+## Import with PDF files (SAF)
+
+After the librarian has reviewed the metadata and saved it as `dspace_import_FINAL.csv`:
+
+1. Run `python make_saf.py`. It builds a Simple Archive Format folder (`saf/`) with `dublin_core.xml`, `contents` and the PDF for every item
+2. Zip the item folders and import them in DSpace via **Import → Batch** (validate first)
+3. Check the mapfile: if it is 0 B, no items were created
+
+Tested on demo.dspace.org: 5 theses imported as Open Access items with their PDFs attached.
 
 ## Files
 
 - `batch.py`: processes all PDFs and creates the CSV files
 - `extract.py`: tests one PDF
 - `list_models.py`: lists the Gemini models available for your key
-
+- `make_saf.py`: builds a DSpace SAF package (metadata + PDFs) from the reviewed CSV
 ## Limitations
 
-- Creates metadata-only items (PDF files are not attached yet)
+- The CSV import creates metadata-only items; use `make_saf.py` (SAF) to attach the PDF files
 - The librarian should always check `review_report.csv` before importing
 
 ## Author
 
 Hafiz Abdul Sattar Awan, Librarian
+- `make_saf.py`: builds a DSpace SAF package (metadata + PDFs) from the reviewed CSV

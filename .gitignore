@@ -6,3 +6,5 @@ __pycache__/
 old tests/
 *.pdf
 dspace_import_FINAL.csv
+saf/
+*.zip
