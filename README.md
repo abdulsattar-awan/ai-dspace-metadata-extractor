@@ -1,42 +1,51 @@
 # AI Thesis Metadata Extractor for DSpace
 
-Extracts Dublin Core metadata from PDF theses and articles with Google Gemini, then creates a CSV file that can be bulk-imported into DSpace.
+Extracts Dublin Core metadata from PDF theses with Google Gemini and builds a DSpace Simple Archive Format (SAF) package, so each thesis is imported **with its PDF attached**.
 
 Built by a librarian to cut the time spent on manual cataloguing of repository items.
 
-## What it does
+## Workflow
 
-1. Reads every PDF in the `theses/` folder
-2. Sends each PDF to Gemini with cataloguing rules
-3. Saves two files:
-   - `dspace_import.csv`: ready for **DSpace → Import → Metadata**
-   - `review_report.csv`: AI notes for the librarian to check
+```
+PDF theses → Gemini (extract.py) → JSON per thesis → librarian review → SAF ZIP (make_saf.py) → DSpace
+```
+
+1. `python extract.py` reads every PDF in `theses/`, sends it to Gemini with cataloguing rules, and saves:
+   - one JSON file per thesis in `results/`
+   - `dspace_import.csv` for a metadata-only CSV import (optional)
+2. The librarian checks each JSON file in `results/`, especially the `notes` field, and corrects it if needed.
+3. `python make_saf.py` builds a `saf/` folder (one `item_` folder per thesis with `dublin_core.xml`, `contents` and the PDF) and zips it as `saf_package.zip`.
+4. In DSpace: **Import → Batch Import (ZIP)**, choose the collection, run **Validate Only** first, then import.
 
 ## Cataloguing rules in the prompt
 
 - Ignores repository cover pages and uses the real content of the document
-- `dc.date.issued` = original publication year, not the upload date
-- Names in "Last, First" format; multiple values separated by `||`
-- `dc.type` limited to a controlled list (Article, Book, Thesis, Technical Report, ...)
-- Subjects only from keywords written in the document, never invented
-- Abstract only copied from the document, never written by the AI
-- For a review, the author is the reviewer, not the authors of the reviewed book
+- `dc.date.issued` = original publication or submission year, not an upload date
+- Every person in "Last, First" format
+- Missing values are left empty, never guessed
+- `dc.language.iso` as a 2-letter ISO 639-1 code (e.g. `en`, `ur`)
+- `dc.type` limited to: Thesis, Article, Report
+- `dc.description.abstract` is a short AI summary (max 3 sentences), not a copy of the author's abstract
+- Any problem the AI notices (e.g. a cover page with a wrong date) is written in `notes` for the librarian
+
+## How `make_saf.py` builds the XML
+
+- Only `dc.*` fields go into `dublin_core.xml`; the AI `notes` are left out
+- Multiple values (authors, advisors, subjects) become separate `<dcvalue>` lines
+- Empty values are skipped, so no blank fields appear in DSpace
+- Special characters such as `&` are escaped, so the XML never breaks
 
 ## Reliability
 
-- Retries on busy (503), rate-limit (429) and internet connection errors
-- Model fallback: if one Gemini model is busy, the next one in the list is tried
-- Large PDFs (over 15 MB) are sent through the Gemini File API
-- If Gemini blocks the abstract (RECITATION), the script retries without the abstract and flags it in the report for the librarian
-- Pause between PDFs to stay within the free API quota
-- One failed PDF does not stop the batch
+- Model fallback: if one Gemini model fails, the next one in the list is tried (10-second wait between tries)
+- Results are cached in `results/`; on a re-run, finished theses are not sent to Gemini again
+- A PDF that fails on every model is skipped and does not stop the batch
+
 ## Tested
 
-- 5 real PhD/doctoral theses from university repositories (Loughborough, QUT, Tennessee, Marshall), including a 26 MB PDF
-- All imported successfully into a test collection on demo.dspace.org (DSpace 10)
-- The AI notes correctly flagged repository cover pages with wrong dates (e.g. 1975 instead of 2025, upload year 2019 instead of submission year 2014)
-- Advisors, titles in RDA sentence case and author keywords were extracted correctly
-- Found during testing: abstracts were cut where they continued on the next page. Fixed with a prompt rule and re-tested on the longest abstract (628 words)
+- 5 real doctoral and master's theses
+- Imported on demo.dspace.org (DSpace 10) with SAF: all 5 items created as Open Access items with their PDFs attached
+
 ## Setup
 
 ```
@@ -48,33 +57,26 @@ Create a `.env` file:
 GEMINI_API_KEY=your_key_here
 ```
 
-In `batch.py`, set `COLLECTION` to your DSpace collection handle, put PDFs in `theses/`, then run:
+Put the PDFs in `theses/`, then run:
 ```
-python batch.py
-
+python extract.py
+python make_saf.py
 ```
-## Import with PDF files (SAF)
 
-After the librarian has reviewed the metadata and saved it as `dspace_import_FINAL.csv`:
-
-1. Run `python make_saf.py`. It builds a Simple Archive Format folder (`saf/`) with `dublin_core.xml`, `contents` and the PDF for every item
-2. Zip the item folders and import them in DSpace via **Import → Batch** (validate first)
-3. Check the mapfile: if it is 0 B, no items were created
-
-Tested on demo.dspace.org: 5 theses imported as Open Access items with their PDFs attached.
+For the optional CSV import, set `COLLECTION` in `extract.py` to your DSpace collection handle.
 
 ## Files
 
-- `batch.py`: processes all PDFs and creates the CSV files
-- `extract.py`: tests one PDF
+- `extract.py`: PDFs → Gemini → JSON results + `dspace_import.csv`
+- `make_saf.py`: JSON results + PDFs → SAF package (`saf_package.zip`)
 - `list_models.py`: lists the Gemini models available for your key
-- `make_saf.py`: builds a DSpace SAF package (metadata + PDFs) from the reviewed CSV
+
 ## Limitations
 
-- The CSV import creates metadata-only items; use `make_saf.py` (SAF) to attach the PDF files
-- The librarian should always check `review_report.csv` before importing
+- The abstract is an AI summary. If your repository policy requires the author's own abstract, replace it during review.
+- The librarian should always review the JSON results before building the SAF package.
+- After an import, check the mapfile: if it is 0 B, no items were created.
 
 ## Author
 
 Hafiz Abdul Sattar Awan, Librarian
-- `make_saf.py`: builds a DSpace SAF package (metadata + PDFs) from the reviewed CSV

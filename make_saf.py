@@ -1,48 +1,52 @@
-import os, csv, shutil
+import os
+import json
+import shutil
 from xml.sax.saxutils import escape
 
-CSV_FILE = "dspace_import_FINAL.csv"   # librarian review ke baad wali file
+
+RESULTS_FOLDER = "results"
 PDF_FOLDER = "theses"
 SAF_FOLDER = "saf"
 
-rows = list(csv.DictReader(open(CSV_FILE, encoding="utf-8", newline="")))
-pdfs = sorted(f for f in os.listdir(PDF_FOLDER) if f.lower().endswith(".pdf"))
 
-if len(rows) != len(pdfs):
-    raise SystemExit(f"CSV mein {len(rows)} rows hain lekin {len(pdfs)} PDFs. Pehle dono barabar karein.")
-
-if os.path.exists(SAF_FOLDER):
-    shutil.rmtree(SAF_FOLDER)   # purana SAF folder hata kar naya banao
-
-for n, (row, pdf) in enumerate(zip(rows, pdfs), 1):
-    # check: PDF aur CSV row aik hi thesis ki hain?
-    surname = row["dc.contributor.author"].split(",")[0]
-    first_word = row["dc.title"].split()[0]
-    ok = surname.lower() in pdf.lower() or first_word.lower() in pdf.lower()
-    print(f"item_{n:03} | {'OK   ' if ok else 'CHECK'} | {pdf}  <->  {surname}")
-
-    folder = os.path.join(SAF_FOLDER, f"item_{n:03}")
-    os.makedirs(folder)
-
-    # 1) dublin_core.xml
-    lines = ['<?xml version="1.0" encoding="UTF-8"?>', "<dublin_core>"]
-    for key, value in row.items():
-        if not key.startswith("dc.") or not value.strip():
+def make_dublin_core(data):
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<dublin_core>']
+    for key, value in data.items():
+        if not key.startswith("dc."):
             continue
         parts = key.split(".")
         element = parts[1]
         qualifier = parts[2] if len(parts) > 2 else "none"
-        for v in value.split("||"):
-            lines.append(f'  <dcvalue element="{element}" qualifier="{qualifier}">{escape(v.strip())}</dcvalue>')
-    lines.append("</dublin_core>")
-    with open(os.path.join(folder, "dublin_core.xml"), "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
+        if not isinstance(value, list):
+            value = [value]
+        for item in value:
+            item = str(item).strip()
+            if not item:
+                continue
+            lines.append(f'  <dcvalue element="{element}" qualifier="{qualifier}">{escape(item)}</dcvalue>')
+    lines.append('</dublin_core>')
+    return "\n".join(lines)
 
-    # 2) PDF copy
-    shutil.copy(os.path.join(PDF_FOLDER, pdf), os.path.join(folder, pdf))
 
-    # 3) contents file
-    with open(os.path.join(folder, "contents"), "w", encoding="utf-8") as f:
-        f.write(f"{pdf}\tbundle:ORIGINAL\n")
+def make_item(number, data, pdf_name):
+    item_folder = os.path.join(SAF_FOLDER, f"item_{number:03d}")
+    os.makedirs(item_folder, exist_ok=True)
 
-print(f"\nSAF tayyar: {len(rows)} items '{SAF_FOLDER}' folder mein")
+    xml_path = os.path.join(item_folder, "dublin_core.xml")
+    with open(xml_path, "w", encoding="utf-8") as f:
+        f.write(make_dublin_core(data))
+
+    shutil.copy(os.path.join(PDF_FOLDER, pdf_name), item_folder)
+
+    contents_path = os.path.join(item_folder, "contents")
+    with open(contents_path, "w", encoding="utf-8") as f:
+        f.write(f"{pdf_name}\tbundle:ORIGINAL\n")
+files = sorted(os.listdir(RESULTS_FOLDER))
+for number, file_name in enumerate(files, start=1):
+    with open(os.path.join(RESULTS_FOLDER, file_name), encoding="utf-8") as f:
+        data = json.load(f)
+    pdf_name = file_name.removesuffix(".json")
+    make_item(number, data, pdf_name)
+    print(f"item_{number:03d} ready: {pdf_name}")
+shutil.make_archive("saf_package", "zip", SAF_FOLDER)
